@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shopkeeper Credit & WhatsApp Ledger</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f1f5f9; color: #0f172a; max-width: 980px; margin: 36px auto; padding: 0 16px; }
+    .summary { display: flex; gap: 16px; margin-bottom: 22px; }
+    .card { flex: 1; background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .card span { font-size: 0.85rem; color: #64748b; }
+    .card h2 { margin: 6px 0 0; font-size: 1.6rem; }
+    .unpaid h2 { color: #dc2626; }
+    .collected h2 { color: #16a34a; }
+    .form-box { background: #fff; padding: 18px; border-radius: 10px; display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    input { flex: 1; min-width: 130px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; }
+    input.qty-box { max-width: 80px; min-width: 70px; }
+    button { padding: 10px 16px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    #status-bar { margin-bottom: 14px; font-size: 0.9rem; font-weight: 600; min-height: 22px; }
+    table { width: 100%; background: #fff; border-collapse: collapse; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    th, td { padding: 14px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+    th { background: #f8fafc; font-size: 0.85rem; color: #475569; }
+    .qty-pill { background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 99px; font-size: 0.78rem; font-weight: 700; margin-left: 6px; }
+    .btn-sm { padding: 6px 9px; border-radius: 5px; font-size: 0.78rem; font-weight: 600; margin-right: 4px; margin-bottom: 3px; display: inline-block; text-decoration: none; border: none; cursor: pointer; color: #fff; }
+    .btn-plus { background: #2563eb; }
+    .btn-part { background: #d97706; }
+    .btn-wa { background: #16a34a; }
+    .btn-pay { background: #0f172a; }
+    .badge-paid { background: #dcfce7; color: #166534; padding: 4px 10px; border-radius: 99px; font-size: 0.8rem; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Shopkeeper Credit & WhatsApp Ledger</h1>
+
+  <div class="summary">
+    <div class="card unpaid">
+      <span>Remaining Udhaar to Collect</span>
+      <h2 id="total-unpaid">Rs 0</h2>
+    </div>
+    <div class="card collected">
+      <span>Total Cash Collected</span>
+      <h2 id="total-paid">Rs 0</h2>
+    </div>
+  </div>
+
+  <div class="form-box">
+    <input type="text" id="name" placeholder="Customer Name" />
+    <input type="text" id="phone" placeholder="Phone (e.g. 03001234567)" />
+    <input type="text" id="item" placeholder="Item Name" />
+    <input type="number" id="qty" class="qty-box" value="1" min="1" title="Quantity" />
+    <input type="number" id="unit_price" placeholder="Price per item (Rs)" step="any" />
+    <button type="button" onclick="submitEntry()">+ Add Entry</button>
+  </div>
+
+  <div id="status-bar"></div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Customer</th>
+        <th>Item & Qty</th>
+        <th>Balance Due</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="list"></tbody>
+  </table>
+
+  <script>
+    let allEntries = [];
+
+    function setStatus(msg, isError = false) {
+      const bar = document.getElementById('status-bar');
+      bar.style.color = isError ? '#dc2626' : '#16a34a';
+      bar.textContent = msg;
+    }
+
+    function openWhatsApp(index) {
+      const x = allEntries[index];
+      if (!x) return;
+      const remaining = x.amount - x.paid_amount;
+      const msg =
+        `Assalam-o-Alaikum ${x.customer_name}, reminder for ${x.item} (Qty: ${x.qty}): Remaining balance is Rs ${remaining.toLocaleString()}` +
+        (x.paid_amount > 0 ? ` (Rs ${x.paid_amount.toLocaleString()} received).` : `.`) +
+        ` Thank you!`;
+      const encoded = encodeURIComponent(msg);
+
+      const a = document.createElement('a');
+      a.href = `whatsapp://send?phone=${x.phone}&text=${encoded}`;
+      a.click();
+
+      setTimeout(() => {
+        if (!document.hidden) {
+          window.open(`https://whatsapp.com{x.phone}&text=${encoded}`, '_blank');
+        }
+      }, 1500);
+    }
+
+    async function api(url, options = {}) {
+      const res = await fetch(url, { credentials: 'same-origin', ...options });
+      if (!res.ok) {
+        const err = await res.text();
+        setStatus(`Error (${res.status}): ${err}`, true);
+        throw new Error(err);
+      }
+      return res.json();
+    }
+
+    async function load() {
+      try {
+        allEntries = await api('/api/entries');
+        let unpaid = 0, paid = 0;
+        const tbody = document.getElementById('list');
+        tbody.innerHTML = '';
+
+        allEntries.forEach((x, idx) => {
+          const remaining = x.amount - x.paid_amount;
+          paid += x.paid_amount;
+          if (!x.paid) unpaid += remaining;
+
+          const paidNote = x.paid_amount > 0
+            ? `<br><small style="color:#16a34a">Paid: Rs ${x.paid_amount.toLocaleString()} / Rs ${x.amount.toLocaleString()}</small>`
+            : '';
+
+          const actions = x.paid
+            ? `<span class="badge-paid">✓ Fully Paid</span>`
+            : `<button type="button" class="btn-sm btn-plus" onclick="repeatItem(${x.id})">+1 More</button>
+               <button type="button" class="btn-sm btn-part" onclick="partialPay(${x.id}, ${remaining})">Part Pay</button>
+               <button type="button" class="btn-sm btn-wa" onclick="openWhatsApp(${idx})">WhatsApp</button>
+               <button type="button" class="btn-sm btn-pay" onclick="markPaid(${x.id})">Full Paid</button>`;
+
+          tbody.innerHTML += `
+            <tr>
+              <td><strong>${x.customer_name}</strong><br><small style="color:#64748b">+${x.phone}</small></td>
+              <td>${x.item} <span class="qty-pill">x${x.qty}</span><br><small style="color:#64748b">@ Rs ${x.unit_price.toLocaleString()} each</small></td>
+              <td><strong style="color:${x.paid ? '#16a34a' : '#dc2626'}">Rs ${remaining.toLocaleString()}</strong>${paidNote}</td>
+              <td>${actions}</td>
+            </tr>`;
+        });
+
+        document.getElementById('total-unpaid').textContent = `Rs ${unpaid.toLocaleString()}`;
+        document.getElementById('total-paid').textContent = `Rs ${paid.toLocaleString()}`;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function submitEntry() {
+      const name = document.getElementById('name').value.trim();
+      const phone = document.getElementById('phone').value.trim();
+      const item = document.getElementById('item').value.trim();
+      const qty = parseInt(document.getElementById('qty').value) || 1;
+      const unit_price = parseFloat(document.getElementById('unit_price').value);
+
+      if (!name || !phone || !item || isNaN(unit_price)) {
+        setStatus('Please fill in Name, Phone, Item, and Price.', true);
+        return;
+      }
+
+      setStatus('Saving entry...');
+      await api('/api/entries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ customer_name: name, phone, item, qty, unit_price })
+      });
+
+      document.getElementById('item').value = '';
+      document.getElementById('qty').value = '1';
+      document.getElementById('unit_price').value = '';
+      setStatus('✓ Saved successfully!');
+      await load();
+    }
+
+    async function repeatItem(id) {
+      await api(`/api/entries/${id}/repeat`, { method: 'PATCH' });
+      setStatus('✓ Added +1 item');
+      load();
+    }
+
+    async function partialPay(id, remaining) {
+      const val = prompt(`Remaining balance is Rs ${remaining.toLocaleString()}.\nEnter partial payment received (Rs):`);
+      const amount = parseFloat(val);
+      if (!amount || amount <= 0) return;
+      await api(`/api/entries/${id}/partial`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pay_amount: amount })
+      });
+      setStatus(`✓ Recorded Rs ${amount.toLocaleString()} partial payment`);
+      load();
+    }
+
+    async function markPaid(id) {
+      await api(`/api/entries/${id}/pay`, { method: 'PATCH' });
+      setStatus('✓ Marked as Fully Paid');
+      load();
+    }
+
+    load();
+  </script>
+</body>
+</html>
