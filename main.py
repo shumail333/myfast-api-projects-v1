@@ -10,7 +10,6 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path("/tmp/ledger.db") if os.environ.get("VERCEL") else BASE_DIR / "ledger.db"
 
 
-
 def get_db():
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
