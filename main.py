@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from pathlib import Path
 from fastapi import FastAPI
@@ -6,7 +7,8 @@ from pydantic import BaseModel
 
 app = FastAPI(title="Smart Shopkeeper Udhaar Ledger")
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "ledger.db"
+DB_PATH = Path("/tmp/ledger.db") if os.environ.get("VERCEL") else BASE_DIR / "ledger.db"
+
 
 
 def get_db():
