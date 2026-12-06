@@ -1,5 +1,7 @@
+cat << 'EOF' > vercel.json
 {
   "rewrites": [
-    { "source": "/(.*)", "destination": "/main.py" }
+    { "source": "/api/(.*)", "destination": "/api/index.py" },
+    { "source": "/", "destination": "/index.html" }
   ]
 }
